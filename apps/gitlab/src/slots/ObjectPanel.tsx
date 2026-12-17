@@ -11,6 +11,7 @@ import { type LinkTarget, readConfig } from '../codeLink'
 import { searchTermFor } from '../discover'
 import { LinkForm } from '../LinkForm'
 import { LinkList } from '../LinkList'
+import { Refreshing } from '../Refreshing'
 import { useReloadAfterIndex } from '../useReloadAfterIndex'
 import { useRemoteStatus } from '../useRemoteStatus'
 import { useWorkItem } from '../useWorkItem'
@@ -102,95 +103,99 @@ export function ObjectPanel() {
         rather than opening a section of its own — it is a control, not the first thing to read.
       */}
       <Group justify="flex-end" mb={-8}>
-        <Button variant="quiet" size="compact-xs" onClick={refresh}>
+        <Button variant="quiet" size="compact-xs" onClick={refresh} disabled={pending}>
           Refresh
         </Button>
       </Group>
 
-      {pending && (
-        <Text size="sm" c="dimmed">
-          Updating…
-        </Text>
-      )}
-
-      <LinkList
-        key={key}
-        workItemId={objectId}
-        target={target}
-        reachable={reachable}
-        projects={projects}
-        searchKey={searchKey}
-        keyProblem={workItem.problem}
-        onChanged={changed}
-        onLoaded={({ branchCount: found }) => setBranchCount(found)}
-        // Where the branches end: the offer to start another belongs with them, not stranded under
-        // the merge requests that came out of the first one.
-        afterBranches={
-          branchCount === null ? null : branchCount === 0 ? (
-            <Card>
-              <BranchSection
-                workItemId={objectId}
-                target={target}
-                workItem={workItem}
-                projects={projects}
-                branchNaming={branchNaming}
-                branchCount={branchCount}
-                onChanged={changed}
-              />
-            </Card>
-          ) : (
-            // No card: an offer that is not the next step should not look like one.
-            <BranchSection
-              workItemId={objectId}
-              target={target}
-              workItem={workItem}
-              projects={projects}
-              branchNaming={branchNaming}
-              branchCount={branchCount}
-              onChanged={changed}
-            />
-          )
-        }
-      />
-
-      <Stack gap="xs">
-        <SectionDivider label="Link" />
-        {linkingByUrl ? (
-          <LinkForm
+      {/*
+        Everything below goes while the panel waits to read again, not just a line above it: left up,
+        the old list — "No branch yet" above all — reads as the answer the refresh is still fetching.
+      */}
+      {pending ? (
+        <Refreshing />
+      ) : (
+        <>
+          <LinkList
+            key={key}
+            workItemId={objectId}
             target={target}
             reachable={reachable}
-            onLinked={() => {
-              setLinkingByUrl(false)
-              changed()
-            }}
+            projects={projects}
+            searchKey={searchKey}
+            keyProblem={workItem.problem}
+            onChanged={changed}
+            onLoaded={({ branchCount: found }) => setBranchCount(found)}
+            // Where the branches end: the offer to start another belongs with them, not stranded under
+            // the merge requests that came out of the first one.
+            afterBranches={
+              branchCount === null ? null : branchCount === 0 ? (
+                <Card>
+                  <BranchSection
+                    workItemId={objectId}
+                    target={target}
+                    workItem={workItem}
+                    projects={projects}
+                    branchNaming={branchNaming}
+                    branchCount={branchCount}
+                    onChanged={changed}
+                  />
+                </Card>
+              ) : (
+                // No card: an offer that is not the next step should not look like one.
+                <BranchSection
+                  workItemId={objectId}
+                  target={target}
+                  workItem={workItem}
+                  projects={projects}
+                  branchNaming={branchNaming}
+                  branchCount={branchCount}
+                  onChanged={changed}
+                />
+              )
+            }
           />
-        ) : (
-          <Group gap={4}>
-            <Button variant="quiet" onClick={() => setLinkingByUrl(true)}>
-              Link by URL
-            </Button>
-            {/*
-              The examples are the whole of it: this fails on a URL that looks right but names the
-              wrong kind of page, and the difference is not guessable. Shown on hover rather than
-              spelled out under the button, because it only matters to someone who is unsure.
-            */}
-            <InfoDot
-              label={
-                <>
-                  Paste a GitLab URL from your browser’s address bar:
-                  <br />• a merge request — …/-/merge_requests/42
-                  <br />• a branch — …/-/tree/my-branch
-                  <br />• a commit — …/-/commit/a1b2c3d
-                  <br />
-                  <br />
-                  Any project on gitlab.com works, not only the one in settings. An issue or a project
-                  page is not something to link.
-                </>
-              }
-            />
-          </Group>
-        )}
-      </Stack>
+
+          <Stack gap="xs">
+            <SectionDivider label="Link" />
+            {linkingByUrl ? (
+              <LinkForm
+                target={target}
+                reachable={reachable}
+                onLinked={() => {
+                  setLinkingByUrl(false)
+                  changed()
+                }}
+              />
+            ) : (
+              <Group gap={4}>
+                <Button variant="quiet" onClick={() => setLinkingByUrl(true)}>
+                  Link by URL
+                </Button>
+                {/*
+                  The examples are the whole of it: this fails on a URL that looks right but names the
+                  wrong kind of page, and the difference is not guessable. Shown on hover rather than
+                  spelled out under the button, because it only matters to someone who is unsure.
+                */}
+                <InfoDot
+                  label={
+                    <>
+                      Paste a GitLab URL from your browser’s address bar:
+                      <br />• a merge request — …/-/merge_requests/42
+                      <br />• a branch — …/-/tree/my-branch
+                      <br />• a commit — …/-/commit/a1b2c3d
+                      <br />
+                      <br />
+                      Any project on gitlab.com works, not only the one in settings. An issue or a project
+                      page is not something to link.
+                    </>
+                  }
+                />
+              </Group>
+            )}
+          </Stack>
+        </>
+      )}
     </Stack>
   )
 }

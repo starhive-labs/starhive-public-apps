@@ -7,7 +7,7 @@ import {
   useObjectQuery,
 } from '@starhive/bridge'
 import { Badge, Button, Card } from '@starhive/ui'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { invalidateAll } from '../cache'
 import {
@@ -20,6 +20,7 @@ import {
   readLink,
 } from '../codeLink'
 import { gitlab, type ProjectMergeRequest } from '../providers'
+import { Refreshing } from '../Refreshing'
 import { SectionDivider } from '../SectionDivider'
 import { StatTile } from '../StatTile'
 import { SyncSection } from '../SyncSection'
@@ -292,7 +293,15 @@ export function GlobalPage() {
     return oldest === undefined || days > oldest ? days : oldest
   }, undefined)
 
-  const refresh = () => {
+  /**
+   * Re-read everything. `spinner` hides the page until the answers are back, which is what the
+   * Refresh button wants; a sync re-reads without it, or its own result would vanish with the page.
+   */
+  const reread = (spinner: boolean) => {
+    if (spinner) {
+      sawBusy.current = false
+      setRefreshing(true)
+    }
     invalidateAll()
     setQueue(null)
     setReloadToken((token) => token + 1)
@@ -302,6 +311,20 @@ export function GlobalPage() {
   }
 
   const loadingQueue = reachable !== false && projects.length > 0 && queue === null && !queueError
+
+  /*
+   * True from a press of Refresh until every read it started has answered. Ended on the way down
+   * rather than on "nothing is loading": the refetches only start in the effects after the press, so
+   * the first render after it has nothing loading yet and would end the spinner before it began.
+   */
+  const [refreshing, setRefreshing] = useState(false)
+  const sawBusy = useRef(false)
+  const busy = loadingQueue || links.isLoading || byKind.isLoading || byState.isLoading
+  useEffect(() => {
+    if (!refreshing) return
+    if (busy) sawBusy.current = true
+    else if (sawBusy.current) setRefreshing(false)
+  }, [refreshing, busy])
 
   if (configLoading) {
     return (
@@ -325,124 +348,136 @@ export function GlobalPage() {
               : projects.join(' · ')}
           </Text>
         </Stack>
-        <Button variant="quiet" size="compact-xs" onClick={refresh}>
+        <Button
+          variant="quiet"
+          size="compact-xs"
+          onClick={() => reread(true)}
+          disabled={refreshing}
+        >
           Refresh
         </Button>
       </Group>
 
-      <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="sm">
-        <StatTile
-          label="Open merge requests"
-          value={queue ? open.length : queueError ? '—' : 0}
-          hint="in GitLab now"
-          loading={loadingQueue}
-        />
-        <StatTile
-          label="Linked to a work item"
-          value={open.length - unlinked.length}
-          hint={queue ? `of ${open.length}` : undefined}
-          loading={loadingQueue}
-        />
-        <StatTile label="Not linked" value={unlinked.length} loading={loadingQueue} />
-        <StatTile
-          label="Oldest open"
-          value={age(oldestOpenDays)}
-          loading={loadingQueue}
-        />
-      </SimpleGrid>
+      {/* The whole page, not just the tiles: lists left up while it re-reads read as the answer. */}
+      {refreshing ? (
+        <Refreshing />
+      ) : (
+        <>
+          <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="sm">
+            <StatTile
+              label="Open merge requests"
+              value={queue ? open.length : queueError ? '—' : 0}
+              hint="in GitLab now"
+              loading={loadingQueue}
+            />
+            <StatTile
+              label="Linked to a work item"
+              value={open.length - unlinked.length}
+              hint={queue ? `of ${open.length}` : undefined}
+              loading={loadingQueue}
+            />
+            <StatTile label="Not linked" value={unlinked.length} loading={loadingQueue} />
+            <StatTile
+              label="Oldest open"
+              value={age(oldestOpenDays)}
+              loading={loadingQueue}
+            />
+          </SimpleGrid>
 
-      {queueError && (
-        <Text size="sm" c="dimmed">
-          Some projects could not be read, so the figures above are short of them — {queueError}
-        </Text>
-      )}
-      {reachable === false && (
-        <Text size="sm" c="dimmed">
-          GitLab cannot be reached from this workspace, so only what Starhive already knows is shown.
-        </Text>
-      )}
-
-      {unlinked.length > 0 && (
-        <Stack gap="xs">
-          <SectionDivider label="Not linked to a work item" />
-          <Text size="xs" c="dimmed">
-            Open in GitLab with nothing here pointing at it. Link one from its work item’s GitLab
-            panel.
-          </Text>
-          {unlinked.map((mr) => (
-            <Card key={`${mr.project}:${mr.ref}`}>
-              <Group justify="space-between" wrap="nowrap" gap="sm">
-                <Text lineClamp={1}>
-                  <Anchor href={mr.url} target="_blank" rel="noreferrer" inherit>
-                    !{mr.ref} {mr.title}
-                  </Anchor>
-                </Text>
-                <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
-                  {mr.project} · {mr.author ? `${mr.author} · ` : ''}
-                  {age(daysSince(mr.createdAt))}
-                </Text>
-              </Group>
-            </Card>
-          ))}
-        </Stack>
-      )}
-
-      {unproposed.length > 0 && (
-        <Stack gap="xs">
-          <SectionDivider label="Started, not proposed" />
-          <Text size="xs" c="dimmed">
-            Branches linked to a work item that still exist in GitLab and have never had a merge
-            request opened from them — in any state.
-          </Text>
-          {uncheckedBranches && (
-            <Text size="xs" c="dimmed">
-              More than {MAX_PROPOSAL_CHECKS} branches had no open merge request, so only the first{' '}
-              {MAX_PROPOSAL_CHECKS} were checked against GitLab for merged or closed ones — some rows
-              below may already have been proposed.
+          {queueError && (
+            <Text size="sm" c="dimmed">
+              Some projects could not be read, so the figures above are short of them — {queueError}
             </Text>
           )}
-          {unproposed.map((branch) => (
-            <Card key={branch.objectId}>
-              <Group justify="space-between" wrap="nowrap" gap="sm">
-                <Text lineClamp={1}>
-                  {branch.url ? (
-                    <Anchor href={branch.url} target="_blank" rel="noreferrer" inherit>
-                      {branch.title || branch.ref}
-                    </Anchor>
-                  ) : (
-                    branch.title || branch.ref
-                  )}
+          {reachable === false && (
+            <Text size="sm" c="dimmed">
+              GitLab cannot be reached from this workspace, so only what Starhive already knows is shown.
+            </Text>
+          )}
+
+          {unlinked.length > 0 && (
+            <Stack gap="xs">
+              <SectionDivider label="Not linked to a work item" />
+              <Text size="xs" c="dimmed">
+                Open in GitLab with nothing here pointing at it. Link one from its work item’s GitLab
+                panel.
+              </Text>
+              {unlinked.map((mr) => (
+                <Card key={`${mr.project}:${mr.ref}`}>
+                  <Group justify="space-between" wrap="nowrap" gap="sm">
+                    <Text lineClamp={1}>
+                      <Anchor href={mr.url} target="_blank" rel="noreferrer" inherit>
+                        !{mr.ref} {mr.title}
+                      </Anchor>
+                    </Text>
+                    <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
+                      {mr.project} · {mr.author ? `${mr.author} · ` : ''}
+                      {age(daysSince(mr.createdAt))}
+                    </Text>
+                  </Group>
+                </Card>
+              ))}
+            </Stack>
+          )}
+
+          {unproposed.length > 0 && (
+            <Stack gap="xs">
+              <SectionDivider label="Started, not proposed" />
+              <Text size="xs" c="dimmed">
+                Branches linked to a work item that still exist in GitLab and have never had a merge
+                request opened from them — in any state.
+              </Text>
+              {uncheckedBranches && (
+                <Text size="xs" c="dimmed">
+                  More than {MAX_PROPOSAL_CHECKS} branches had no open merge request, so only the first{' '}
+                  {MAX_PROPOSAL_CHECKS} were checked against GitLab for merged or closed ones — some rows
+                  below may already have been proposed.
                 </Text>
-                <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
-                  {branch.project}
-                </Text>
-              </Group>
-            </Card>
-          ))}
-        </Stack>
+              )}
+              {unproposed.map((branch) => (
+                <Card key={branch.objectId}>
+                  <Group justify="space-between" wrap="nowrap" gap="sm">
+                    <Text lineClamp={1}>
+                      {branch.url ? (
+                        <Anchor href={branch.url} target="_blank" rel="noreferrer" inherit>
+                          {branch.title || branch.ref}
+                        </Anchor>
+                      ) : (
+                        branch.title || branch.ref
+                      )}
+                    </Text>
+                    <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
+                      {branch.project}
+                    </Text>
+                  </Group>
+                </Card>
+              ))}
+            </Stack>
+          )}
+
+          <SyncSection projects={projects} onChanged={() => reread(false)} />
+
+          <Stack gap="xs">
+            <SectionDivider label="Tracked in Starhive" />
+            <Group gap="xs">
+              {Object.entries(byKind.data?.groups ?? {}).map(([kind, count]) => (
+                <Badge key={kind}>
+                  {count} {KIND_PLURAL[kind] ?? kind}
+                </Badge>
+              ))}
+              {byKind.data && <Badge>{byKind.data.total} links in total</Badge>}
+            </Group>
+            {byState.data?.groups && Object.keys(byState.data.groups).length > 0 && (
+              <Text size="xs" c="dimmed">
+                Merge request states, as last seen when someone opened them:{' '}
+                {Object.entries(byState.data.groups)
+                  .map(([state, count]) => `${state} ${count}`)
+                  .join(' · ')}
+              </Text>
+            )}
+          </Stack>
+        </>
       )}
-
-      <SyncSection projects={projects} onChanged={refresh} />
-
-      <Stack gap="xs">
-        <SectionDivider label="Tracked in Starhive" />
-        <Group gap="xs">
-          {Object.entries(byKind.data?.groups ?? {}).map(([kind, count]) => (
-            <Badge key={kind}>
-              {count} {KIND_PLURAL[kind] ?? kind}
-            </Badge>
-          ))}
-          {byKind.data && <Badge>{byKind.data.total} links in total</Badge>}
-        </Group>
-        {byState.data?.groups && Object.keys(byState.data.groups).length > 0 && (
-          <Text size="xs" c="dimmed">
-            Merge request states, as last seen when someone opened them:{' '}
-            {Object.entries(byState.data.groups)
-              .map(([state, count]) => `${state} ${count}`)
-              .join(' · ')}
-          </Text>
-        )}
-      </Stack>
     </Stack>
   )
 }
