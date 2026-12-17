@@ -18,6 +18,7 @@ import { carriesKey } from './discover'
 import { forgetLinked, linkedThisSession, linkIdentity, rememberLinked } from './linked'
 import { type CodeLocator, type CodeState, gitlab, ProviderError } from './providers'
 import { Notice, NoticeText } from './Notice'
+import { Refreshing } from './Refreshing'
 import { SectionDivider } from './SectionDivider'
 
 /**
@@ -639,11 +640,7 @@ export function LinkList({
   }
 
   if (isLoading || columns.isLoading) {
-    return (
-      <Text size="sm" c="dimmed">
-        Loading…
-      </Text>
-    )
+    return <Refreshing label="Loading…" />
   }
 
   if (error) {
